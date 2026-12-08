@@ -48,11 +48,14 @@ public class keylockModSystem : ModSystem
         var hadLockedKeys = lockedKeys.Count > 0;
         lockedKeys.Clear();
         
+        // The toggle can be rebound, so skip the keys of its current binding
+        var mapping = capi.Input.GetHotKeyByCode("keylockertoggle").CurrentMapping;
+
         // Find any keys currently being pressed; they need to be locked
         var keyString = "";
         for (int i = 0; i < capi.Input.KeyboardKeyStateRaw.Length; i++)
         {
-            if (capi.Input.KeyboardKeyStateRaw[i] && i != (int)toggleKey)
+            if (capi.Input.KeyboardKeyStateRaw[i] && !IsToggleKey(i, mapping))
             {
                 GlKeys key = (GlKeys)i;
                 lockedKeys[key] = true;
@@ -70,6 +73,20 @@ public class keylockModSystem : ModSystem
         }
         
         return true;
+    }
+
+    // True if the key is part of the toggle's binding, modifiers included.
+    // Plain comparisons, so nothing is allocated.
+    // Note: a modifier in the binding is never locked, even if it was also held for
+    // another reason (e.g. with Ctrl+F9, Ctrl held for sprinting is not locked).
+    // Use a binding without that modifier to lock it.
+    private static bool IsToggleKey(int key, KeyCombination mapping)
+    {
+        if (key == mapping.KeyCode || key == mapping.SecondKeyCode) return true;
+        if (mapping.Ctrl  && (key == (int)GlKeys.ControlLeft || key == (int)GlKeys.ControlRight)) return true;
+        if (mapping.Shift && (key == (int)GlKeys.ShiftLeft   || key == (int)GlKeys.ShiftRight))   return true;
+        if (mapping.Alt   && (key == (int)GlKeys.AltLeft     || key == (int)GlKeys.AltRight))     return true;
+        return false;
     }
 
     private void OnGameTick(float dt)
