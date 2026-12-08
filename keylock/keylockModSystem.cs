@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Text;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
@@ -7,71 +8,78 @@ namespace keylock;
 
 public class keylockModSystem : ModSystem
 {
+    private const string HotKeyCode = "keylockertoggle";
+
     private ICoreClientAPI capi;
-    private Dictionary<GlKeys, bool> lockedKeys = new Dictionary<GlKeys, bool>();
-    private GlKeys toggleKey = GlKeys.F8;
+    private readonly List<GlKeys> lockedKeys = new();
+    private const GlKeys toggleKey = GlKeys.F8;
+
+    // Reused for the chat message, so building it only allocates the final string
+    private readonly StringBuilder keyNames = new(64);
 
     public override bool ShouldLoad(EnumAppSide forSide)
     {
         // Only load this mod on the client side
         return forSide == EnumAppSide.Client;
     }
-    
+
     public override void StartClientSide(ICoreClientAPI api)
     {
         this.capi = api;
         api.Logger.Audit("Starting keylock client side");
 
-        // Register a hotkey for toggling key lock state with improved registration
-        api.Input.RegisterHotKey("keylockertoggle", Lang.Get("keylock:key_description"), toggleKey, 
+        // Register the toggle hotkey (F8 by default; players can rebind it)
+        api.Input.RegisterHotKey(HotKeyCode, Lang.Get("keylock:key_description"), toggleKey,
             HotkeyType.CharacterControls);
-        api.Input.SetHotKeyHandler("keylockertoggle", OnToggleKeyLock);
-        
-        // Register for game tick to simulate locked keys being pressed
+        api.Input.SetHotKeyHandler(HotKeyCode, OnToggleKeyLock);
+
+        // Every 20 ms, press the locked keys again
         api.Event.RegisterGameTickListener(OnGameTick, 20);
-        
-        // Show startup message to confirm mod is loaded (use the actual registered key)
-        var actualKey = api.Input.GetHotKeyByCode("keylockertoggle");
+
+        // Show startup message with the toggle's current binding, which may not be F8
+        var actualKey = api.Input.GetHotKeyByCode(HotKeyCode);
 
         api.ShowChatMessage(Lang.Get("keylock:loaded_msg", actualKey.CurrentMapping));
     }
 
     private bool OnToggleKeyLock(KeyCombination comb)
-    {   
-        // Walk through any locked keys and depress them; otherwise, the key will never
-        // get unlocked because the walk through pressed keys will already show them as pressed
-        foreach (var key in lockedKeys.Keys)
+    {
+        // Release the locked keys. Each tick has been setting them pressed,
+        // so without this they would stay pressed after unlocking.
+        var keyState = capi.Input.KeyboardKeyState;
+        foreach (var key in lockedKeys)
         {
-            capi.Logger.Audit($"Depressing key: {key}");
-            capi.Input.KeyboardKeyState[(int)key] = false;
+            capi.Logger.Audit($"Releasing key: {key}");
+            keyState[(int)key] = false;
         }
         var hadLockedKeys = lockedKeys.Count > 0;
         lockedKeys.Clear();
-        
-        // The toggle can be rebound, so skip the keys of its current binding
-        var mapping = capi.Input.GetHotKeyByCode("keylockertoggle").CurrentMapping;
+        keyNames.Clear();
 
-        // Find any keys currently being pressed; they need to be locked
-        var keyString = "";
-        for (int i = 0; i < capi.Input.KeyboardKeyStateRaw.Length; i++)
+        // The toggle can be rebound, so skip the keys of its current binding
+        var mapping = capi.Input.GetHotKeyByCode(HotKeyCode).CurrentMapping;
+
+        // Lock every key that is currently held down
+        var keyStateRaw = capi.Input.KeyboardKeyStateRaw;
+        for (int i = 0; i < keyStateRaw.Length; i++)
         {
-            if (capi.Input.KeyboardKeyStateRaw[i] && !IsToggleKey(i, mapping))
+            if (keyStateRaw[i] && !IsToggleKey(i, mapping))
             {
                 GlKeys key = (GlKeys)i;
-                lockedKeys[key] = true;
-                keyString += " " + GlKeyNames.ToString(key);
+                lockedKeys.Add(key);
+                keyNames.Append(' ').Append(GlKeyNames.ToString(key));
             }
         }
 
-        if (keyString != "")
+        if (keyNames.Length > 0)
         {
-            capi.ShowChatMessage(Lang.Get("keylock:locked_msg", keyString));
+            capi.ShowChatMessage(Lang.Get("keylock:locked_msg", keyNames.ToString()));
         }
         else if (hadLockedKeys)
         {
             capi.ShowChatMessage(Lang.Get("keylock:unlocked_msg"));
         }
-        
+
         return true;
     }
 
@@ -94,10 +102,12 @@ public class keylockModSystem : ModSystem
         // Early exit if no keys are locked
         if (lockedKeys.Count == 0) return;
 
-        // Simulate key presses for all locked keys
-        foreach (var key in lockedKeys.Keys)
+        // Keep every locked key pressed. The array is read once per tick, and an
+        // index loop over the list does no enumerator bookkeeping.
+        var keyState = capi.Input.KeyboardKeyState;
+        for (int i = 0; i < lockedKeys.Count; i++)
         {
-            capi.Input.KeyboardKeyState[(int)key] = true;
+            keyState[(int)lockedKeys[i]] = true;
         }
     }
 
